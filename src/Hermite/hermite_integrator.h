@@ -1576,8 +1576,9 @@ namespace H4{
             const int n_group_tot = index_dt_sorted_group_.getSize();
             if (n_group_tot==0) return;
 
-            bool merge_mask[n_group_tot];
-            for (int k=0; k<n_group_tot; k++) merge_mask[k] = false;
+            const int n_group_list = groups.getSize(); // merge_mask is indexed by group index in groups, which can be >= n_group_tot
+            bool merge_mask[n_group_list];
+            for (int k=0; k<n_group_list; k++) merge_mask[k] = false;
 
             // check merger case
             const int n_merger = index_group_merger_.getSize();
