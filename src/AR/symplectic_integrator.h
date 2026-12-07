@@ -71,6 +71,9 @@ namespace AR {
         
         Tmethod interaction; ///> class contain interaction function
         SymplecticStep step;  ///> class to manager kick drift step
+#ifdef AR_TIME_SYNC_SECANT
+        TimeSyncSecantParameter time_sync_secant; ///> secant end-time synchronisation (AR/time_sync_secant.h); not in the binary file
+#endif
 
         //! constructor
         TimeTransformedSymplecticManager(): time_error_max(Float(-1.0)), energy_error_relative_max(Float(-1.0)), time_step_min(Float(-1.0)), ds_scale(1.0), slowdown_pert_ratio_ref(Float(-1.0)), 
@@ -106,6 +109,9 @@ namespace AR {
          */
         void writeBinary(FILE *_fout) {
             size_t size = sizeof(*this) - sizeof(interaction) - sizeof(step);
+#ifdef AR_TIME_SYNC_SECANT
+            size -= sizeof(time_sync_secant);
+#endif
             fwrite(this, size, 1,_fout);
             interaction.writeBinary(_fout);
             step.writeBinary(_fout);
@@ -118,6 +124,9 @@ namespace AR {
         void readBinary(FILE *_fin, int _version=0) {
             if (_version==0) {
                 size_t size = sizeof(*this) - sizeof(interaction) - sizeof(step);
+#ifdef AR_TIME_SYNC_SECANT
+                size -= sizeof(time_sync_secant);
+#endif
                 size_t rcount = fread(this, size, 1, _fin);
                 if (rcount<1) {
                     std::cerr<<"Error: TimeTransformedSymplecticManager parameter reading fails! requiring data number is 1, only obtain "<<rcount<<".\n";
@@ -132,6 +141,9 @@ namespace AR {
                 }
                 ds_scale=1.0;
                 size_t size = sizeof(*this) - sizeof(interaction) - sizeof(step) - 4*sizeof(Float);
+#ifdef AR_TIME_SYNC_SECANT
+                size -= sizeof(time_sync_secant);
+#endif
                 rcount = fread(&slowdown_pert_ratio_ref, size, 1, _fin);
                 if (rcount<1) {
                     std::cerr<<"Error: TimeTransformedSymplecticManager parameter data reading fails! requiring data number is 1, only obtain "<<rcount<<".\n";
@@ -1923,7 +1935,32 @@ namespace AR {
           @param[in] _time_end: the expected finishing time without offset
           \return binary tree of the pair which triggers interruption condition
          */
+#ifdef AR_TIME_SYNC_SECANT
+#ifndef AR_TTL
+#error "AR_TIME_SYNC_SECANT needs AR_TTL"
+#endif
+        //! g of the secant first guess, dt = ds/g
+        Float getTimeSyncSecantG() const { return gt_drift_inv_; }
+
+        //! energy error used by fallback B of the secant end-time synchronisation
+        Float getTimeSyncSecantEnergyError() const {
+#if (defined AR_SLOWDOWN_ARRAY) || (defined AR_SLOWDOWN_TREE)
+            return getEnergyErrorSlowDown();
+#else
+            return getEnergyError();
+#endif
+        }
+
+        //! integrate to a given time with the secant end-time synchronisation and its fallbacks (AR/time_sync_secant.h)
         InterruptBinary<Tparticle> integrateToTime(const Float _time_end) {
+            return integrateToTimeSecantWithFallback(*this, _time_end);
+        }
+
+        //! body of integrateToTime; _use_secant: secant end-time synchronisation (true) or the original one (false)
+        InterruptBinary<Tparticle> integrateToTimeCore(const Float _time_end, const bool _use_secant) {
+#else
+        InterruptBinary<Tparticle> integrateToTime(const Float _time_end) {
+#endif
             ASSERT(checkParams());
 
             // real full time step
@@ -2085,8 +2122,14 @@ namespace AR {
             for (int i=0; i<info.binarytree.getSize(); i++)
                 info.binarytree[i].stab_check_time = time_;
 
+#ifdef AR_TIME_SYNC_SECANT
+            TimeSyncSecantState time_sync;
+#endif
             // integration loop
             while(true) {
+#ifdef AR_TIME_SYNC_SECANT
+                if (_use_secant) time_sync.startTrial(backup_flag);
+#endif
                 // backup data
                 bool binary_update_flag=false;
                 auto& bin_root = info.getBinaryTreeRoot();
@@ -2321,6 +2364,9 @@ namespace AR {
                                         bin_interrupt_return.status = InterruptStatus::merge;
                                 }
                                 else bin_interrupt_return = bin_interrupt;
+#ifdef AR_TIME_SYNC_SECANT
+                                time_sync.reset();
+#endif
                             }
                             bin_interrupt.clear();
                         }
@@ -2372,6 +2418,10 @@ namespace AR {
                     updateBinaryCMIter(info.getBinaryTreeRoot());
 //#endif
                 }
+
+#ifdef AR_TIME_SYNC_SECANT
+                if (_use_secant) time_sync.chooseDs(ds, ds_switch, time_, _time_end, gt_drift_inv_);
+#endif
 
                 // get real time 
                 Float dt = time_;
@@ -2688,6 +2738,14 @@ namespace AR {
                 // if no modification, reset previous values
                 previous_step_modify_factor = 1.0;
                 previous_error_ratio = -1.0;
+
+#ifdef AR_TIME_SYNC_SECANT
+                if (_use_secant) {
+                    const int ts_flag = time_sync.checkEnd(time_, _time_end, time_error, dt, ds, ds_switch, backup_flag, time_end_flag, step_count_tsyn);
+                    if (ts_flag==1) continue;
+                    if (ts_flag==2) break;
+                }
+#endif
 
                 // check integration time
                 if(time_ < _time_end - time_error){

@@ -7,6 +7,7 @@
 #include "Hermite/hermite_particle.h"
 #include "Hermite/block_time_step.h"
 #include "Hermite/neighbor.h"
+#include "Hermite/hermite_nb_q.h"
 #include "Hermite/profile.h"
 #include <map>
 
@@ -234,6 +235,9 @@ namespace H4{
 
         // particle prediction, force, time array
         COMM::List<Tparticle> pred_; // predictor
+#ifdef HERMITE_NB_Q
+        NBQList<Tacc> nb_q_; // single j list as blocks of 4 (hermite_nb_q.h)
+#endif
         COMM::List<ForceH4> force_;  // force
         COMM::List<Float> time_next_; // next integrated time of particles
 
@@ -414,6 +418,9 @@ namespace H4{
             ASSERT(n_single <= particles.getSize());
             const auto* ptcl = particles.getDataAddress();
             auto* pred = pred_.getDataAddress();
+#ifdef HERMITE_NB_Q
+            nb_q_.resize(n_single, particles.getSize());
+#endif
             for (int k=0; k<n_single; k++){
                 const int i = index_dt_sorted_single_[k];
                 const Float dt = _time_pred - ptcl[i].time;
@@ -428,7 +435,13 @@ namespace H4{
                 pred[i].vel[2] = ptcl[i].vel[2] + dt*(ptcl[i].acc0[2] + 0.5*dt*ptcl[i].acc1[2]);
 
                 pred[i].mass = ptcl[i].mass;
+#ifdef HERMITE_NB_Q
+                nb_q_.set(k, i, pred[i], neighbors[i], ptcl[i].mass);
+#endif
             }
+#ifdef HERMITE_NB_Q
+            nb_q_.fresh = true;
+#endif
             // group
             const int n_group = index_dt_sorted_group_.getSize();
             ASSERT(n_group <= groups.getSize());
@@ -718,6 +731,10 @@ namespace H4{
             const int* single_list = index_dt_sorted_single_.getDataAddress();
             const int n_single = index_dt_sorted_single_.getSize();
             auto* ptcl = pred_.getDataAddress();
+#ifdef HERMITE_NB_Q
+            (void)single_list; (void)ptcl;
+            nb_q_.calcAccJerkNB(manager->interaction, _fi, _nbi, _pi, _pid, n_single, particles.getDataAddress());
+#else
             for (int i=0; i<n_single; i++) {
                 const int j = single_list[i];
                 ASSERT(j<pred_.getSize());
@@ -728,6 +745,7 @@ namespace H4{
                 ASSERT(r2>0.0);
                 _nbi.checkAndAddNeighborSingle(r2, particles[j], neighbors[j], j);
             }
+#endif
 
             auto* group_ptr = groups.getDataAddress();
 
@@ -960,12 +978,19 @@ namespace H4{
             auto* pred_ptr = pred_.getDataAddress();
             auto* force_ptr = force_.getDataAddress();
             auto* neighbor_ptr = neighbors.getDataAddress();
+#ifdef HERMITE_NB_Q
+            if (!nb_q_.fresh) nb_q_.fill(index_dt_sorted_single_.getDataAddress(), index_dt_sorted_single_.getSize(), pred_ptr, neighbor_ptr, particles.getDataAddress(), particles.getSize());
+            nb_q_.fresh = false;
+#endif
             for (int k=0; k<_n_single; k++) {
                 const int i = _index_single[k];
                 auto& pi = pred_ptr[i];
                 auto& fi = force_ptr[i];
                 auto& nbi = neighbor_ptr[i];
                 calcOneSingleAccJerkNB(fi, nbi, pi, pi.id);
+#ifdef HERMITE_NB_Q
+                nb_q_.setFlag(i, nbi.initial_step_flag);
+#endif
             }
 
             // for group active particles

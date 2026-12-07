@@ -1,6 +1,9 @@
 #pragma once
 
 #include <sys/time.h>
+#ifdef AR_TIME_SYNC_SECANT
+#include "AR/time_sync_secant.h"
+#endif
 
 namespace AR{
     //! Profile class to measure the performance
@@ -32,6 +35,9 @@ namespace AR{
         UInt64 step_count_tsyn_sum; // number of integration steps during time synchronization summation
         UInt64 step_count; // number of integration steps from last step 
         UInt64 step_count_tsyn; // number of integration steps during time synchronization from last step
+#ifdef AR_TIME_SYNC_SECANT
+        TimeSyncSecantCount time_sync; // calls per end-time synchronisation path (AR/time_sync_secant.h)
+#endif
 
         // constructor
         Profile(): step_count_sum(0), step_count_tsyn_sum(0), step_count(0), step_count_tsyn(0) {}
@@ -40,6 +46,9 @@ namespace AR{
         void clear() {
             step_count = step_count_tsyn = 0;
             step_count_sum = step_count_tsyn_sum = 0;
+#ifdef AR_TIME_SYNC_SECANT
+            time_sync.clear();
+#endif
         }
 
         //! print titles of class members using column style
